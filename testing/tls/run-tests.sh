@@ -12,7 +12,7 @@ trap cleanup EXIT
 
 openssl req -x509 -newkey rsa:2048 -nodes -keyout "$WORK/key.pem" \
     -out "$WORK/cert.pem" -days 2 -subj "/CN=localhost" \
-    -addext "subjectAltName=DNS:localhost" 2>/dev/null || exit 2
+    -addext "subjectAltName=DNS:localhost,IP:::1" 2>/dev/null || exit 2
 python3 "$DIR/server.py" "$WORK" >"$WORK/server.log" 2>&1 & PIDS="$PIDS $!"
 python3 "$DIR/proxy.py" >"$WORK/proxy.log" 2>&1 & PIDS="$PIDS $!"
 for i in 1 2 3 4 5 6 7 8 9 10; do
@@ -24,6 +24,16 @@ for p in (8443, 8080, 8888):
 PY
     sleep 0.5
 done
+
+HAVE_IPV6=0
+python3 -c "import socket; socket.socket(socket.AF_INET6).bind(('::1', 0))" 2>/dev/null && HAVE_IPV6=1
+if [ $HAVE_IPV6 -eq 1 ]; then
+    for i in 1 2 3 4 5 6 7 8 9 10; do
+        python3 -c "import socket
+for p in (8446, 8086): socket.create_connection(('::1', p), 1).close()" 2>/dev/null && break
+        sleep 0.5
+    done
+fi
 
 FAILED=0
 rip() { # rip <value-for-SSL_CERT_FILE> <args...>
@@ -50,12 +60,23 @@ ok  "https through CONNECT proxy"       https://localhost:8443/stream -p http://
 ok  "chunked encoding over http"        http://localhost:8080/chunked
 ok  "chunked encoding over https"       https://localhost:8443/chunked
 ok  "chunked https through proxy"       https://localhost:8443/chunked -p http://127.0.0.1:8888
+ok  "bind to interface lo (-I)"        http://localhost:8080/stream -I lo
+ok  "bind to interface lo, https"       https://localhost:8443/stream -I lo
+if [ $HAVE_IPV6 -eq 1 ]; then
+    ok  "IPv6 literal, plain http"          "http://[::1]:8086/stream"
+    ok  "IPv6 literal, https"               "https://[::1]:8446/stream"
+    ok  "IPv6 literal, https through proxy" "https://[::1]:8446/stream" -p http://127.0.0.1:8888
+    ok  "IPv6 literal with -I lo"           "http://[::1]:8086/stream" -I lo
+else
+    echo "SKIP  IPv6 tests (no IPv6 loopback on this machine)"
+fi
 ok  "untrusted cert with --tls-insecure" https://localhost:8443/stream --tls-insecure
 out=$(rip /dev/null https://localhost:8443/stream)
 echo "$out" | grep -q "certificate verification failed" \
     && echo "PASS  untrusted certificate is rejected" \
     || { echo "FAIL  untrusted certificate is rejected"; FAILED=1; }
 err "hostname mismatch is rejected"     "certificate verification failed" https://127.0.0.1:8443/stream
+err "unknown interface is rejected"    "CANT_BIND_ON_INTERFACE" http://localhost:8080/stream -I no-such-if0
 err "redirect loop is stopped"          "Too many HTTP redirects" https://localhost:8443/loop
 err "HTTP 404 over https is reported"   "404" https://localhost:8443/nix
 

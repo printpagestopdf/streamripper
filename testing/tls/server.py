@@ -78,12 +78,14 @@ def handle(conn, tls):
         try: conn.close()
         except: pass
 
-def serve(port, tls):
+def serve(port, tls, family=socket.AF_INET, addr="127.0.0.1"):
     ctx = None
     if tls:
         ctx = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER); ctx.load_cert_chain(CERT, KEY)
-    s = socket.socket(); s.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
-    s.bind(("127.0.0.1", port)); s.listen(8)
+    s = socket.socket(family); s.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+    if family == socket.AF_INET6:
+        s.setsockopt(socket.IPPROTO_IPV6, socket.IPV6_V6ONLY, 1)
+    s.bind((addr, port)); s.listen(8)
     while True:
         c, _ = s.accept()
         def run(c=c):
@@ -95,4 +97,11 @@ def serve(port, tls):
         threading.Thread(target=run, daemon=True).start()
 
 threading.Thread(target=serve, args=(8443, True), daemon=True).start()
+# IPv6-only listeners (8446 TLS, 8086 plain), when the machine has IPv6
+try:
+    socket.socket(socket.AF_INET6).bind(("::1", 0))
+    threading.Thread(target=serve, args=(8446, True, socket.AF_INET6, "::1"), daemon=True).start()
+    threading.Thread(target=serve, args=(8086, False, socket.AF_INET6, "::1"), daemon=True).start()
+except OSError:
+    print("no IPv6 loopback, IPv6 listeners not started", flush=True)
 serve(8080, False)

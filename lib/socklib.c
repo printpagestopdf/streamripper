@@ -30,6 +30,7 @@
 #include <net/if.h>
 #include <sys/ioctl.h>
 #include <netdb.h>
+#include <ifaddrs.h>
 #include <unistd.h>
 #include <fcntl.h>
 #endif
@@ -118,14 +119,111 @@ read_interface (char *if_name, uint32_t *addr)
  * open's a tcp connection to host at port, host can be a dns name or IP,
  * socket_handle gets assigned to the handle for the connection
  */
-error_code 
+#if __UNIX__
+/* Find an address of the given family on a local interface, for binding
+   outgoing connections to it (-I). Global addresses are preferred over
+   IPv6 link-local ones. Returns 0 on success. */
+static int
+interface_address (const char *if_name, int family, 
+		   struct sockaddr_storage *out, socklen_t *outlen)
+{
+    struct ifaddrs *list, *ifa;
+    const struct ifaddrs *best = NULL;
+
+    if (getifaddrs (&list) != 0)
+	return -1;
+    for (ifa = list; ifa; ifa = ifa->ifa_next) {
+	if (!ifa->ifa_addr || strcmp (ifa->ifa_name, if_name) != 0)
+	    continue;
+	if (ifa->ifa_addr->sa_family != family)
+	    continue;
+	if (family == AF_INET6 && IN6_IS_ADDR_LINKLOCAL 
+	    (&((struct sockaddr_in6 *) ifa->ifa_addr)->sin6_addr)) {
+	    if (!best)
+		best = ifa;	/* only if nothing better turns up */
+	    continue;
+	}
+	best = ifa;
+	break;
+    }
+    if (!best) {
+	freeifaddrs (list);
+	return -1;
+    }
+    memset (out, 0, sizeof(*out));
+    if (family == AF_INET6) {
+	memcpy (out, best->ifa_addr, sizeof(struct sockaddr_in6));
+	((struct sockaddr_in6 *) out)->sin6_port = 0;
+	*outlen = sizeof(struct sockaddr_in6);
+    } else {
+	memcpy (out, best->ifa_addr, sizeof(struct sockaddr_in));
+	((struct sockaddr_in *) out)->sin_port = 0;
+	*outlen = sizeof(struct sockaddr_in);
+    }
+    freeifaddrs (list);
+    return 0;
+}
+#endif
+
+/* connect() that gives up after 'timeout' seconds (blocking sockets can 
+   wait minutes for an unreachable address). The socket is blocking again
+   when this returns. 0 on success, -1 on error. */
+static int
+connect_with_timeout (SOCKET s, const struct sockaddr *addr, socklen_t len,
+		      int timeout)
+{
+#ifdef WIN32
+    (void) timeout;
+    return connect (s, addr, len) == SOCKET_ERROR ? -1 : 0;
+#else
+    int flags = fcntl (s, F_GETFL, 0);
+    int rc;
+
+    if (flags == -1 || fcntl (s, F_SETFL, flags | O_NONBLOCK) == -1)
+	return connect (s, addr, len) == 0 ? 0 : -1;
+
+    rc = connect (s, addr, len);
+    if (rc != 0 && errno == EINPROGRESS) {
+	fd_set wfds;
+	struct timeval tv;
+	int sel;
+
+	FD_ZERO (&wfds);
+	FD_SET (s, &wfds);
+	tv.tv_sec = timeout > 0 ? timeout : 15;
+	tv.tv_usec = 0;
+	do {
+	    sel = select (s + 1, NULL, &wfds, NULL, &tv);
+	} while (sel < 0 && errno == EINTR);
+	rc = -1;
+	if (sel == 1) {
+	    int err = 0;
+	    socklen_t elen = sizeof(err);
+	    if (getsockopt (s, SOL_SOCKET, SO_ERROR, &err, &elen) == 0 
+		&& err == 0)
+		rc = 0;
+	    else
+		errno = err;
+	} else if (sel == 0) {
+	    errno = ETIMEDOUT;
+	}
+    }
+    fcntl (s, F_SETFL, flags);
+    return rc == 0 ? 0 : -1;
+#endif
+}
+
+/* Connect to host:port over IPv4 or IPv6. All addresses the name resolves
+   to are tried in the order the resolver returns them. */
+error_code
 socklib_open (HSOCKET *socket_handle, char *host, int port, 
 	      char *if_name, int timeout)
 {
-    int rc;
-    struct sockaddr_in address, local;
-    struct hostent *hp;
-    int len;
+    struct addrinfo hints, *res = NULL, *ai;
+    char portstr[16];
+    char numeric[NI_MAXHOST];
+    error_code last_err = SR_ERROR_CONNECT_FAILED;
+    int gai, rc;
 
     if (!socket_handle || !host)
 	return SR_ERROR_INVALID_PARAM;
@@ -133,61 +231,73 @@ socklib_open (HSOCKET *socket_handle, char *host, int port,
     socket_handle->ssl = NULL;
     socklib_set_chunked (socket_handle, 0);
 
-    /* On error:
-       Unix returns -1 and sets errno.
-       Windows??? */
-    socket_handle->s = socket(AF_INET, SOCK_STREAM, 0);
-    if (socket_handle->s == SOCKET_ERROR) {
-	debug_printf ("socket() failed\n");
-	WSACleanup ();
-	return SR_ERROR_CANT_CREATE_SOCKET;
+    memset (&hints, 0, sizeof(hints));
+    hints.ai_family = AF_UNSPEC;
+    hints.ai_socktype = SOCK_STREAM;
+    hints.ai_flags = AI_NUMERICSERV;
+    snprintf (portstr, sizeof(portstr), "%d", port);
+
+    debug_printf ("Calling getaddrinfo\n");
+    gai = getaddrinfo (host, portstr, &hints, &res);
+    if (gai != 0 || !res) {
+	debug_printf ("resolving hostname: %s failed: %s\n", host, 
+		      gai_strerror (gai));
+	return SR_ERROR_CANT_RESOLVE_HOSTNAME;
     }
 
-    if (if_name) {
-	if (read_interface (if_name, &local.sin_addr.s_addr) != 0)
-	    local.sin_addr.s_addr = htonl(INADDR_ANY);
-	local.sin_family = AF_INET;
-	local.sin_port = htons(0);
-	/* On error:
-	   Unix returns -1 and sets errno.
-	   Windows??? */
-	debug_printf ("Calling bind\n");
-	if (bind(socket_handle->s, (struct sockaddr *)&local, 
-		 sizeof(local)) == SOCKET_ERROR) {
-	    debug_printf ("Bind failed\n");
-	    WSACleanup ();
-	    closesocket (socket_handle->s);
-	    return SR_ERROR_CANT_BIND_ON_INTERFACE;
+    socket_handle->s = SOCKET_ERROR;
+    for (ai = res; ai; ai = ai->ai_next) {
+	SOCKET s;
+
+	if (getnameinfo (ai->ai_addr, ai->ai_addrlen, numeric, 
+			 sizeof(numeric), NULL, 0, NI_NUMERICHOST) != 0)
+	    snprintf (numeric, sizeof(numeric), "?");
+	debug_printf ("Trying %s port %d (family %d)\n", numeric, port, 
+		      ai->ai_family);
+
+	/* On error: Unix returns -1 and sets errno. */
+	s = socket (ai->ai_family, ai->ai_socktype, ai->ai_protocol);
+	if (s == SOCKET_ERROR) {
+	    debug_printf ("socket() failed: %s\n", strerror (errno));
+	    if (last_err == SR_ERROR_CONNECT_FAILED)
+		last_err = SR_ERROR_CANT_CREATE_SOCKET;
+	    continue;
 	}
-    }
 
-    if ((address.sin_addr.s_addr = inet_addr(host)) == INADDR_NONE) {
-	debug_printf ("Calling gethostbyname\n");
-	hp = gethostbyname (host);
-	if (hp) {
-	    memcpy (&address.sin_addr, hp->h_addr_list[0], hp->h_length);
-	} else {
-	    debug_printf ("resolving hostname: %s failed\n", host);
-	    WSACleanup ();
-	    /* GCS Added... */
-	    closesocket (socket_handle->s);
-	    return SR_ERROR_CANT_RESOLVE_HOSTNAME;
+#if __UNIX__
+	if (if_name && if_name[0]) {
+	    struct sockaddr_storage local;
+	    socklen_t llen;
+	    /* An interface without an address of this family can't be 
+	       used for this destination: try the next address. */
+	    if (interface_address (if_name, ai->ai_family, &local, &llen) != 0
+		|| bind (s, (struct sockaddr *) &local, llen) == SOCKET_ERROR) {
+		debug_printf ("Can't bind to %s for family %d\n", if_name, 
+			      ai->ai_family);
+		last_err = SR_ERROR_CANT_BIND_ON_INTERFACE;
+		closesocket (s);
+		continue;
+	    }
 	}
-    }
-    address.sin_family = AF_INET;
-    address.sin_port = htons((unsigned short)port);
-    len = sizeof(address);
+#endif
 
-    debug_printf ("Calling connect\n");
-    rc = connect (socket_handle->s, (struct sockaddr *)&address, len);
-    debug_printf ("Connect complete\n");
-    if (rc == SOCKET_ERROR) {
-	debug_printf ("connect failed\n");
-	/* GCS Added... */
-	WSACleanup ();
-	closesocket (socket_handle->s);
-	return SR_ERROR_CONNECT_FAILED;
+	debug_printf ("Calling connect\n");
+	rc = connect_with_timeout (s, ai->ai_addr, ai->ai_addrlen, timeout);
+	if (rc != 0) {
+	    debug_printf ("connect to %s failed: %s\n", numeric, 
+			  strerror (errno));
+	    last_err = SR_ERROR_CONNECT_FAILED;
+	    closesocket (s);
+	    continue;
+	}
+	debug_printf ("Connect complete\n");
+	socket_handle->s = s;
+	break;
     }
+    freeaddrinfo (res);
+
+    if (socket_handle->s == SOCKET_ERROR)
+	return last_err;
 
 #ifdef WIN32
     {
@@ -196,8 +306,6 @@ socklib_open (HSOCKET *socket_handle, char *host, int port,
 			 (char *)&tv, sizeof(struct timeval));
 	if (rc == SOCKET_ERROR) {
 	    debug_printf ("setsockopt failed\n");
-	    /* GCS Added... */
-	    WSACleanup ();
 	    closesocket (socket_handle->s);
 	    return SR_ERROR_CANT_SET_SOCKET_OPTIONS;
 	}

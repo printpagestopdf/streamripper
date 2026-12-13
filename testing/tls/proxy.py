@@ -22,6 +22,7 @@ def handle(c):
     if not first.startswith("CONNECT "):
         c.sendall(b"HTTP/1.1 405 Method Not Allowed\r\n\r\n"); c.close(); return
     host, port = first.split()[1].rsplit(":",1)
+    host = host.strip("[]")
     up = socket.create_connection((host,int(port)))
     c.sendall(b"HTTP/1.1 200 Connection established\r\n\r\n")
     pipe(c, up)

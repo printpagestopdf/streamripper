@@ -48,6 +48,8 @@ http_resolve_location (const char *base, const char *loc,
 
 #define MAX_REDIRECTS 10
 
+static const char* http_host_for_url (const char *host, char *buf, size_t len);
+
 /******************************************************************************
  * Private Vars
  *****************************************************************************/
@@ -231,6 +233,36 @@ http_parse_url(const char *url, URLINFO *urlinfo)
 	urlinfo->password[0] = '\0';
     }
 
+    /* IPv6 literal: [addr]:port/path */
+    if (url[0] == '[') {
+	const char *rb = strchr (url, ']');
+	const char *rest;
+	const char *slash;
+	size_t n;
+
+	if (!rb)
+	    return SR_ERROR_PARSE_FAILURE;
+	n = rb - url - 1;
+	if (n == 0 || n >= sizeof(urlinfo->host))
+	    return SR_ERROR_PARSE_FAILURE;
+	memcpy (urlinfo->host, url + 1, n);
+	urlinfo->host[n] = '\0';
+	rest = rb + 1;
+	urlinfo->port = urlinfo->use_tls ? 443 : 80;
+	if (*rest == ':') {
+	    unsigned int port;
+	    if (sscanf (rest + 1, "%u", &port) != 1 || port < 1 || port > 65535)
+		return SR_ERROR_PARSE_FAILURE;
+	    urlinfo->port = (u_short) port;
+	} else if (*rest != '\0' && *rest != '/') {
+	    return SR_ERROR_PARSE_FAILURE;
+	}
+	slash = strchr (rest, '/');
+	if (slash)
+	    snprintf (urlinfo->path, 254, "%s", slash);
+	return SR_SUCCESS;
+    }
+
     /* first check if there's an explicit host port specified */
 	debug_printf ("Branch 1 (%s)\n", url);
 	ret = sscanf(url, "%511[^:]:%hu/%252s", urlinfo->host, 
@@ -259,12 +291,15 @@ http_construct_sc_request(const char *url, const char* proxyurl, char *buffer, c
     URLINFO proxyui;
     char myurl[MAX_URL_LEN];
     char hostport[1+10+1];
+    char hostbuf[MAX_HOST_LEN + 3];
 
     if ((ret = http_parse_url(url, &ui)) != SR_SUCCESS)
 	return ret;
 
     if (proxyurl) {
-	sprintf(myurl, "http://%s:%d%s", ui.host, ui.port, ui.path);
+	sprintf(myurl, "http://%s:%d%s", 
+		http_host_for_url (ui.host, hostbuf, sizeof(hostbuf)), 
+		ui.port, ui.path);
 	if ((ret = http_parse_url(proxyurl, &proxyui)) != SR_SUCCESS)
 	    return ret;
     } else {
@@ -301,7 +336,7 @@ http_construct_sc_request(const char *url, const char* proxyurl, char *buffer, c
 	     "Host: %s%s\r\n",
 	     myurl,
 	     useragent[0] ? useragent: "Streamripper/1.x",
-	     ui.host,
+	     http_host_for_url (ui.host, hostbuf, sizeof(hostbuf)),
          hostport);
 
     // http authentication (not proxy, see below for that)
@@ -365,11 +400,14 @@ http_construct_page_request (const char *url, BOOL proxyformat, char *buffer)
     int ret;
     URLINFO ui;
     char myurl[MAX_URL_LEN];
+    char hostbuf[MAX_HOST_LEN + 3];
     if ((ret = http_parse_url(url, &ui)) != SR_SUCCESS)
 	return ret;
 
     if (proxyformat)
-	sprintf(myurl, "http://%s:%d%s", ui.host, ui.port, ui.path);
+	sprintf(myurl, "http://%s:%d%s", 
+		http_host_for_url (ui.host, hostbuf, sizeof(hostbuf)), 
+		ui.port, ui.path);
     else
 	strcpy(myurl, ui.path);
 
@@ -382,11 +420,21 @@ http_construct_page_request (const char *url, BOOL proxyformat, char *buffer)
 		"User-Agent: Mozilla/4.0 (compatible; MSIE 5.01; Windows NT 5.0)\r\n"
 		"Connection: Keep-Alive\r\n\r\n", 
 		myurl, 
-		ui.host, 
+		http_host_for_url (ui.host, hostbuf, sizeof(hostbuf)), 
 		ui.port);
 
 
     return SR_SUCCESS;
+}
+
+/* IPv6 literals need brackets wherever host and port are written together */
+static const char*
+http_host_for_url (const char *host, char *buf, size_t len)
+{
+    if (!strchr (host, ':'))
+	return host;
+    snprintf (buf, len, "[%s]", host);
+    return buf;
 }
 
 /* Return 1 if a match was found, 0 if not found */
@@ -1010,6 +1058,9 @@ http_proxy_connect (RIP_MANAGER_INFO* rmi, HSOCKET *sock,
 {
     char req[MAX_HEADER_LEN];
     char resp[MAX_HEADER_LEN];
+    char hostbuf[MAX_HOST_LEN + 3];
+    const char *thost = http_host_for_url (target->host, hostbuf, 
+					   sizeof(hostbuf));
     char *p;
     int code = 0;
     int ret;
@@ -1019,8 +1070,8 @@ http_proxy_connect (RIP_MANAGER_INFO* rmi, HSOCKET *sock,
 		  "CONNECT %s:%d HTTP/1.1\r\n"
 		  "Host: %s:%d\r\n"
 		  "User-Agent: %s\r\n",
-		  target->host, target->port, 
-		  target->host, target->port,
+		  thost, target->port, 
+		  thost, target->port,
 		  (useragent && useragent[0]) ? useragent : "Streamripper/1.x");
     if (n < 0 || n >= (int) sizeof(req))
 	return SR_ERROR_PROXY_CONNECT_FAILED;
