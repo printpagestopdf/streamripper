@@ -1,4 +1,4 @@
-Unreleased (Linux/TLS fork)
+New for 1.64.6.5 (Linux/TLS fork)
 ------------------------------------
 * HTTPS: https:// stream URLs are supported (TLS 1.2+ via OpenSSL, with
   SNI and certificate/hostname verification). New option --tls-insecure
