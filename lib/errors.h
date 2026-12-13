@@ -12,7 +12,7 @@ typedef int error_code;
 // are not organized at all, should have space to insert in places.
 //
 /* ************** IMPORTANT IF YOU ADD ERROR CODES!!!! ***********************/
-#define NUM_ERROR_CODES					((0x44)+1)
+#define NUM_ERROR_CODES					((0x4a)+1)
 /* ************** IMPORTANT IF YOU ADD ERROR CODES!!!! ***********************/
 #define SR_SUCCESS				  0x00
 #define SR_SUCCESS_BUFFERING			  0x01
@@ -84,6 +84,12 @@ typedef int error_code;
 #define SR_ERROR_CANT_CREATE_SOCKET	        - 0x42
 #define SR_ERROR_CREATE_PIPE_FAILED	        - 0x43
 #define SR_ERROR_ABORT_PIPE_SIGNALLED           - 0x44  // Not an error
+#define SR_ERROR_TLS_NOT_SUPPORTED              - 0x45
+#define SR_ERROR_TLS_INIT_FAILED                - 0x46
+#define SR_ERROR_TLS_HANDSHAKE_FAILED           - 0x47
+#define SR_ERROR_TLS_CERT_VERIFY_FAILED         - 0x48
+#define SR_ERROR_PROXY_CONNECT_FAILED           - 0x49
+#define SR_ERROR_TOO_MANY_REDIRECTS             - 0x4a
 
 typedef struct ERROR_INFOst
 {

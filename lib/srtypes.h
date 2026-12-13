@@ -253,6 +253,7 @@ typedef struct HSOCKETst
 {
 	SOCKET	s;
 	BOOL	closed;
+	void	*ssl;	/* SSL* when the connection uses TLS, else NULL */
 } HSOCKET;
 
 /* 
@@ -286,6 +287,7 @@ typedef struct URLINFOst
 	char host[MAX_HOST_LEN];
 	char path[SR_MAX_PATH];
 	u_short port;
+	int use_tls;	/* 1 if the scheme is https:// */
 	char username[MAX_URI_STRING];
 	char password[MAX_URI_STRING];
 } URLINFO;

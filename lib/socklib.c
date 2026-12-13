@@ -46,6 +46,15 @@
 #include "compat.h"
 #include "debug.h"
 
+#if HAVE_OPENSSL
+#include <openssl/ssl.h>
+#include <openssl/err.h>
+#include <openssl/x509v3.h>
+#endif
+#if __UNIX__
+#include <signal.h>
+#endif
+
 
 #if WIN32
 #define DEFAULT_TIMEOUT		(15 * 1000)
@@ -68,6 +77,11 @@ socklib_init()
     err = WSAStartup( wVersionRequested, &wsaData );
     if ( err != 0 )
         return SR_ERROR_WIN32_INIT_FAILURE;
+#endif
+#if __UNIX__
+    /* Writing to a connection closed by the peer must not kill us
+       (TLS writes use write(), which raises SIGPIPE). */
+    signal (SIGPIPE, SIG_IGN);
 #endif
 
     return SR_SUCCESS;
@@ -115,6 +129,8 @@ socklib_open (HSOCKET *socket_handle, char *host, int port,
 
     if (!socket_handle || !host)
 	return SR_ERROR_INVALID_PARAM;
+
+    socket_handle->ssl = NULL;
 
     /* On error:
        Unix returns -1 and sets errno.
@@ -197,11 +213,205 @@ socklib_cleanup()
     WSACleanup();
 }
 
+/* ---------------------------------------------------------------------
+ * TLS support (OpenSSL)
+ * ------------------------------------------------------------------- */
+#if HAVE_OPENSSL
+static void
+tls_log_errors (const char *what)
+{
+    unsigned long e;
+    char buf[256];
+    while ((e = ERR_get_error ()) != 0) {
+	ERR_error_string_n (e, buf, sizeof(buf));
+	debug_printf ("%s: %s\n", what, buf);
+    }
+}
+#endif
+
+error_code
+socklib_start_tls (HSOCKET *socket_handle, const char *host, 
+		   int timeout, int insecure)
+{
+#if HAVE_OPENSSL
+    SSL_CTX *ctx;
+    SSL *ssl;
+    X509_VERIFY_PARAM *param;
+    struct in_addr ip4;
+    struct in6_addr ip6;
+    int is_ip, rc;
+    struct timeval tv;
+
+    if (!socket_handle || !host)
+	return SR_ERROR_INVALID_PARAM;
+
+    ctx = SSL_CTX_new (TLS_client_method ());
+    if (!ctx) {
+	tls_log_errors ("SSL_CTX_new");
+	return SR_ERROR_TLS_INIT_FAILED;
+    }
+    SSL_CTX_set_min_proto_version (ctx, TLS1_2_VERSION);
+#ifdef SSL_OP_IGNORE_UNEXPECTED_EOF
+    /* Streaming servers often drop the connection without close_notify */
+    SSL_CTX_set_options (ctx, SSL_OP_IGNORE_UNEXPECTED_EOF);
+#endif
+    if (insecure) {
+	SSL_CTX_set_verify (ctx, SSL_VERIFY_NONE, NULL);
+    } else {
+	SSL_CTX_set_verify (ctx, SSL_VERIFY_PEER, NULL);
+	if (!SSL_CTX_set_default_verify_paths (ctx)) {
+	    tls_log_errors ("SSL_CTX_set_default_verify_paths");
+	    SSL_CTX_free (ctx);
+	    return SR_ERROR_TLS_INIT_FAILED;
+	}
+    }
+
+    ssl = SSL_new (ctx);
+    SSL_CTX_free (ctx);		/* ssl keeps its own reference */
+    if (!ssl) {
+	tls_log_errors ("SSL_new");
+	return SR_ERROR_TLS_INIT_FAILED;
+    }
+
+    is_ip = inet_pton (AF_INET, host, &ip4) == 1
+	|| inet_pton (AF_INET6, host, &ip6) == 1;
+    if (!insecure) {
+	param = SSL_get0_param (ssl);
+	X509_VERIFY_PARAM_set_hostflags (param, 
+					 X509_CHECK_FLAG_NO_PARTIAL_WILDCARDS);
+	if (is_ip)
+	    rc = X509_VERIFY_PARAM_set1_ip_asc (param, host);
+	else
+	    rc = X509_VERIFY_PARAM_set1_host (param, host, 0);
+	if (!rc) {
+	    SSL_free (ssl);
+	    return SR_ERROR_TLS_INIT_FAILED;
+	}
+    }
+    if (!is_ip) {
+	/* SNI: needed by virtually every shared/CDN host */
+	SSL_set_tlsext_host_name (ssl, host);
+    }
+
+    if (!SSL_set_fd (ssl, (int) socket_handle->s)) {
+	tls_log_errors ("SSL_set_fd");
+	SSL_free (ssl);
+	return SR_ERROR_TLS_INIT_FAILED;
+    }
+
+    /* Don't hang forever in the handshake */
+    tv.tv_sec = timeout > 0 ? timeout : 15;
+    tv.tv_usec = 0;
+    setsockopt (socket_handle->s, SOL_SOCKET, SO_RCVTIMEO, 
+		(char *)&tv, sizeof(tv));
+    setsockopt (socket_handle->s, SOL_SOCKET, SO_SNDTIMEO, 
+		(char *)&tv, sizeof(tv));
+
+    debug_printf ("Starting TLS handshake with %s\n", host);
+    rc = SSL_connect (ssl);
+
+    /* Back to blocking mode without timeouts: reads use select() */
+    tv.tv_sec = 0;
+    tv.tv_usec = 0;
+    setsockopt (socket_handle->s, SOL_SOCKET, SO_RCVTIMEO, 
+		(char *)&tv, sizeof(tv));
+    setsockopt (socket_handle->s, SOL_SOCKET, SO_SNDTIMEO, 
+		(char *)&tv, sizeof(tv));
+
+    if (rc != 1) {
+	long vr = SSL_get_verify_result (ssl);
+	debug_printf ("SSL_connect failed (ssl error %d)\n", 
+		      SSL_get_error (ssl, rc));
+	tls_log_errors ("SSL_connect");
+	SSL_free (ssl);
+	if (!insecure && vr != X509_V_OK) {
+	    debug_printf ("Certificate verify: %s\n", 
+			  X509_verify_cert_error_string (vr));
+	    return SR_ERROR_TLS_CERT_VERIFY_FAILED;
+	}
+	return SR_ERROR_TLS_HANDSHAKE_FAILED;
+    }
+
+    debug_printf ("TLS established: %s, %s\n", SSL_get_version (ssl), 
+		  SSL_get_cipher (ssl));
+    socket_handle->ssl = ssl;
+    return SR_SUCCESS;
+#else
+    (void) socket_handle; (void) host; (void) timeout; (void) insecure;
+    return SR_ERROR_TLS_NOT_SUPPORTED;
+#endif
+}
+
 void
 socklib_close(HSOCKET *socket_handle)
 {
+    /* Closing twice would close an unrelated descriptor that reused 
+       the number */
+    if (socket_handle->closed)
+	return;
+#if HAVE_OPENSSL
+    if (socket_handle->ssl) {
+	SSL_shutdown ((SSL *) socket_handle->ssl);
+	SSL_free ((SSL *) socket_handle->ssl);
+	socket_handle->ssl = NULL;
+    }
+#endif
     closesocket(socket_handle->s);
     socket_handle->closed = TRUE;
+}
+
+/* recv()/send() wrappers that go through TLS when it is active.
+   sock_recv: bytes read, 0 on end of stream, -1 on error. */
+static int
+sock_recv (HSOCKET *sh, char *buf, int size)
+{
+#if HAVE_OPENSSL
+    if (sh->ssl) {
+	SSL *ssl = (SSL *) sh->ssl;
+	int n = SSL_read (ssl, buf, size);
+	if (n > 0)
+	    return n;
+	switch (SSL_get_error (ssl, n)) {
+	case SSL_ERROR_ZERO_RETURN:
+	    return 0;
+	case SSL_ERROR_SYSCALL:
+	    if (n == 0)
+		return 0;	/* EOF without close_notify */
+	    /* fall through */
+	default:
+	    tls_log_errors ("SSL_read");
+	    return -1;
+	}
+    }
+#endif
+    return recv (sh->s, buf, size, 0);
+}
+
+static int
+sock_send (HSOCKET *sh, const char *buf, int size)
+{
+#if HAVE_OPENSSL
+    if (sh->ssl) {
+	int n = SSL_write ((SSL *) sh->ssl, buf, size);
+	if (n > 0)
+	    return n;
+	tls_log_errors ("SSL_write");
+	return -1;
+    }
+#endif
+    return send (sh->s, buf, size, 0);
+}
+
+/* Is decrypted data already buffered (select() would not see it)? */
+static int
+sock_pending (HSOCKET *sh)
+{
+#if HAVE_OPENSSL
+    if (sh->ssl)
+	return SSL_pending ((SSL *) sh->ssl) > 0;
+#endif
+    (void) sh;
+    return 0;
 }
 
 error_code
@@ -286,7 +496,7 @@ socklib_recvall (RIP_MANAGER_INFO* rmi, HSOCKET *socket_handle,
 	if (socket_handle->closed)
 	    return SR_ERROR_SOCKET_CLOSED;
 	
-	if (timeout > 0) {
+	if (timeout > 0 && !sock_pending (socket_handle)) {
 	    /* Wait up to 'timeout' seconds for data on socket to be 
 	       ready for read */
 #if __UNIX__
@@ -310,7 +520,7 @@ socklib_recvall (RIP_MANAGER_INFO* rmi, HSOCKET *socket_handle,
 	    return SR_ERROR_ABORT_PIPE_SIGNALLED;
 	}
 #endif
-        ret = recv(socket_handle->s, &buffer[read], size, 0);
+        ret = sock_recv (socket_handle, &buffer[read], size);
 	debug_printf ("RECV req %5d bytes, got %5d bytes\n", size, ret);
 
         if (ret == SOCKET_ERROR) {
@@ -342,7 +552,7 @@ socklib_sendall (HSOCKET *socket_handle, char* buffer, int size)
 	if (socket_handle->closed)
 	    return SR_ERROR_SOCKET_CLOSED;
 
-        ret = send(socket_handle->s, &buffer[sent], size, 0);
+        ret = sock_send (socket_handle, &buffer[sent], size);
         if (ret == SOCKET_ERROR)
 	    return SR_ERROR_SEND_FAILED;
 

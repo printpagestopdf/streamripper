@@ -37,6 +37,9 @@ AC_FUNC_ALLOCA
 
 dnl Configure options
 
+AC_ARG_WITH(ssl,
+ [  --without-ssl              build without TLS support (no https:// streams)],
+ [], [with_ssl=yes])
 
 dnl AC_ARG_WITH(included-glib,
 dnl  [  --with-included-glib use the glib library included with streamripper])
@@ -81,6 +84,19 @@ AC_CHECK_LIB(mad, mad_stream_buffer,
   [LIBMAD=-lmad],
   [AC_MSG_ERROR([libmad not found (Debian/Ubuntu: libmad0-dev)])])
 AC_SUBST(LIBMAD)
+
+dnl -------- Test for OpenSSL (TLS for https:// streams) ------
+sr_have_ssl=no
+OPENSSL_CFLAGS=""
+OPENSSL_LIBS=""
+if test "x$with_ssl" != xno; then
+  PKG_CHECK_MODULES([OPENSSL], [openssl >= 1.1.1],
+    [sr_have_ssl=yes
+     AC_DEFINE(HAVE_OPENSSL,1,[Define to 1 if TLS support via OpenSSL is built in])],
+    [AC_MSG_ERROR([OpenSSL development files not found (Debian/Ubuntu: libssl-dev). Install them or configure with --without-ssl.])])
+fi
+AC_SUBST(OPENSSL_CFLAGS)
+AC_SUBST(OPENSSL_LIBS)
 
 dnl -------- Tests for threading library ----------
 THREADLIBS=no
@@ -391,6 +407,7 @@ AC_OUTPUT(lib/Makefile Makefile)
 
 cat <<EOF
 * Streamripper configuration
+    TLS support (https://)?          $sr_have_ssl
 dnl    Using included CDK library?      $use_included_cdk
 dnl    Using included GLIB library?     $use_included_glib
     Ogg/vorbis support?              $sr_have_ogg

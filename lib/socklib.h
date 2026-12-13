@@ -11,6 +11,10 @@
 error_code socklib_init ();
 error_code socklib_open (HSOCKET *socket_handle, char *host, int port, char *if_name, int timeout);
 void socklib_close (HSOCKET *socket_handle);
+/* Upgrade an open TCP connection to TLS (client side). 'host' is used for
+   SNI and certificate checking. timeout is in seconds. */
+error_code socklib_start_tls (HSOCKET *socket_handle, const char *host,
+			      int timeout, int insecure);
 void socklib_cleanup ();
 error_code
 socklib_read_header(RIP_MANAGER_INFO* rmi, HSOCKET *socket_handle, 

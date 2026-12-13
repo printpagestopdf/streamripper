@@ -122,6 +122,13 @@ errors_init (void)
     SET_ERR_STR("SR_ERROR_CANT_PARSE_M3U",                      0x41);
     SET_ERR_STR("SR_ERROR_CANT_CREATE_SOCKET",                  0x42);
     SET_ERR_STR("SR_ERROR_CREATE_PIPE_FAILED",                  0x43);
+    SET_ERR_STR("SR_ERROR_ABORT_PIPE_SIGNALLED",                0x44);
+    SET_ERR_STR("This build of Streamripper has no TLS support (https:// URLs need OpenSSL)", 0x45);
+    SET_ERR_STR("Could not initialize TLS (OpenSSL)",           0x46);
+    SET_ERR_STR("TLS handshake with the server failed",         0x47);
+    SET_ERR_STR("TLS certificate verification failed (use --tls-insecure to skip the check)", 0x48);
+    SET_ERR_STR("The proxy refused to open a tunnel (HTTP CONNECT failed)", 0x49);
+    SET_ERR_STR("Too many HTTP redirects",                      0x4a);
 }
 
 char*

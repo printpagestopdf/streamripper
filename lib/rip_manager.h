@@ -67,6 +67,7 @@
 #define OPT_EXTERNAL_CMD	0x00004000	// use external command to get metadata?
 #define OPT_ADD_ID3V1		0x00008000	// Add ID3V1
 #define OPT_ADD_ID3V2		0x00010000	// Add ID3V2
+#define OPT_TLS_INSECURE	0x00020000	// don't verify TLS certificates (https)
 
 #define OPT_FLAG_ISSET(flags, opt)	    ((flags & opt) > 0)
 // #define OPT_FLAG_SET(flags, opt)	    (flags =| opt)

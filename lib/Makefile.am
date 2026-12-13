@@ -1,6 +1,6 @@
 ## Process this file with automake to produce Makefile.in
 
-AM_CPPFLAGS = @OGG_CFLAGS@ @VORBIS_CFLAGS@ @GLIB_CFLAGS@
+AM_CPPFLAGS = @OGG_CFLAGS@ @VORBIS_CFLAGS@ @GLIB_CFLAGS@ @OPENSSL_CFLAGS@
 AM_CPPFLAGS += -I@abs_top_srcdir@/lib
 
 noinst_LIBRARIES = libstreamripper.a

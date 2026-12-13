@@ -304,6 +304,7 @@ print_usage (FILE* stream)
     fprintf(stream, "      --quiet        - Don't print ripping status to console\n");
     fprintf(stream, "      --stderr       - Print ripping status to stderr (old behavior)\n");
     fprintf(stream, "      --debug        - Save debugging trace\n");
+    fprintf(stream, "      --tls-insecure - Don't verify TLS certificates of https:// streams\n");
     fprintf(stream, "ID3 opts (mp3/aac/nsv):  [The default behavior is adding ID3V2.3 only]\n");
     fprintf(stream, "      -i                           - Don't add any ID3 tags to output file\n");
     fprintf(stream, "      --with-id3v1                 - Add ID3V1 tags to output file\n");
@@ -534,6 +535,10 @@ parse_extended_options (STREAM_PREFS* prefs, char* rule)
     }
     if (!strcmp(rule,"quiet")) {
 	m_dont_print = TRUE;
+	return;
+    }
+    if (!strcmp(rule,"tls-insecure")) {
+	OPT_FLAG_SET(prefs->flags, OPT_TLS_INSECURE, 1);
 	return;
     }
 

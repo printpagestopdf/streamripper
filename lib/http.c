@@ -38,6 +38,15 @@ http_get_sc_header(RIP_MANAGER_INFO* rmi, const char* url,
 		   HSOCKET *sock, SR_HTTP_HEADER *info);
 static error_code
 http_parse_url(const char *url, URLINFO *urlinfo);
+static error_code
+http_proxy_connect (RIP_MANAGER_INFO* rmi, HSOCKET *sock, 
+		    const URLINFO *target, const URLINFO *proxy, 
+		    const char *useragent);
+static void
+http_resolve_location (const char *base, const char *loc, 
+		       char *out, size_t outlen);
+
+#define MAX_REDIRECTS 10
 
 /******************************************************************************
  * Private Vars
@@ -57,19 +66,34 @@ http_sc_connect (RIP_MANAGER_INFO* rmi,
 		 SR_HTTP_HEADER *info, char *useragent, char *if_name)
 {
     char headbuf[MAX_HEADER_LEN];
-    URLINFO url_info;
+    char cur_url[MAX_URL_LEN];
+    char next_url[MAX_URL_LEN];
+    URLINFO target_info;	/* where the stream lives */
+    URLINFO url_info;		/* where we connect to (target or proxy) */
     int ret;
+    int redirects = 0;
+    int insecure = OPT_FLAG_ISSET (rmi->prefs->flags, OPT_TLS_INSECURE);
+
+    snprintf (cur_url, sizeof(cur_url), "%s", url);
 
     while (1) {
-	debug_printf ("***** URL = %s *****\n", url);
+	/* https through a proxy needs a CONNECT tunnel; plain http 
+	   through a proxy uses the absolute-URI request form */
+	int tunnel;
+
+	debug_printf ("***** URL = %s *****\n", cur_url);
 	debug_printf("http_sc_connect(): calling http_parse_url\n");
+	if ((ret = http_parse_url (cur_url, &target_info)) != SR_SUCCESS) {
+	    return ret;
+	}
+	tunnel = (proxyurl && target_info.use_tls);
 	if (proxyurl) {
 	    debug_printf ("***** PROXY = %s *****\n", proxyurl);
 	    if ((ret = http_parse_url (proxyurl, &url_info)) != SR_SUCCESS) {
 		return ret;
 	    }
-	} else if ((ret = http_parse_url (url, &url_info)) != SR_SUCCESS) {
-	    return ret;
+	} else {
+	    url_info = target_info;
 	}
 
 	debug_printf("http_sc_connect(): calling socklib_init\n");
@@ -84,8 +108,28 @@ http_sc_connect (RIP_MANAGER_INFO* rmi,
 	    return ret;
 	}
 
+	if (tunnel) {
+	    ret = http_proxy_connect (rmi, sock, &target_info, &url_info, 
+				      useragent);
+	    if (ret != SR_SUCCESS) {
+		socklib_close (sock);
+		return ret;
+	    }
+	}
+
+	if (target_info.use_tls) {
+	    debug_printf ("http_sc_connect(): starting TLS\n");
+	    ret = socklib_start_tls (sock, target_info.host, 
+				     rmi->prefs->timeout, insecure);
+	    if (ret != SR_SUCCESS) {
+		socklib_close (sock);
+		return ret;
+	    }
+	}
+
 	debug_printf("http_sc_connect(): calling http_construct_sc_request\n");
-	ret = http_construct_sc_request (url, proxyurl, headbuf, useragent);
+	ret = http_construct_sc_request (cur_url, tunnel ? NULL : proxyurl, 
+					 headbuf, useragent);
 	if (ret != SR_SUCCESS) {
 	    return ret;
 	}
@@ -97,15 +141,20 @@ http_sc_connect (RIP_MANAGER_INFO* rmi,
 	}
 
 	debug_printf("http_sc_connect(): calling http_get_sc_header\n");
-	if ((ret = http_get_sc_header(rmi, url, sock, info)) != SR_SUCCESS)
+	if ((ret = http_get_sc_header(rmi, cur_url, sock, info)) != SR_SUCCESS)
 	    return ret;
 
 	if (*info->http_location) {
-	    /* RECURSIVE CASE */
 	    debug_printf ("Redirecting: %s\n", info->http_location);
-	    url = info->http_location;
-	    return http_sc_connect (rmi, sock, info->http_location, 
-				    proxyurl, info, useragent, if_name);
+	    if (++redirects > MAX_REDIRECTS) {
+		socklib_close (sock);
+		return SR_ERROR_TOO_MANY_REDIRECTS;
+	    }
+	    http_resolve_location (cur_url, info->http_location, 
+				   next_url, sizeof(next_url));
+	    /* Drop the old connection before opening the next one */
+	    socklib_close (sock);
+	    snprintf (cur_url, sizeof(cur_url), "%s", next_url);
 	} else {
 	    break;
 	}
@@ -151,10 +200,14 @@ http_parse_url(const char *url, URLINFO *urlinfo)
 
     debug_printf ("http_parse_url: %s\n", url);
 
-    /* if we have a proto, just skip it. should we care about 
-       the proto? like fail if it's not http? */
+    /* A scheme is only recognized in front of the first '/' */
+    urlinfo->use_tls = 0;
     s = strstr(url, "://");
-    if (s) url = s + strlen("://");
+    if (s && !memchr (url, '/', s - url)) {
+	if (!g_ascii_strncasecmp (url, "https://", 8))
+	    urlinfo->use_tls = 1;
+	url = s + strlen("://");
+    }
     memcpy(urlinfo->path, (void *)"/\0", 2);
 
     /* search for a login '@' token */
@@ -189,7 +242,7 @@ http_parse_url(const char *url, URLINFO *urlinfo)
     }
 
 	debug_printf ("Branch 2 (%s)\n", url);
-	urlinfo->port = 80;
+	urlinfo->port = urlinfo->use_tls ? 443 : 80;
 	ret = sscanf(url, "%511[^/]/%252s", urlinfo->host, urlinfo->path+1);
     debug_printf ("sscanf returned %d\n", ret);
 
@@ -232,7 +285,7 @@ http_construct_sc_request(const char *url, const char* proxyurl, char *buffer, c
 #endif
 
     /* Only include host port if it's different than the default */
-    if (ui.port != 80)
+    if (ui.port != (ui.use_tls ? 443 : 80))
     snprintf(hostport, sizeof(hostport), ":%d", ui.port);
     else
     hostport[0] = '\0';
@@ -929,3 +982,111 @@ b64enc(const char *inbuf, int size)
     return string;
 }
 
+
+/******************************************************************************
+ * Proxy tunnel and redirect helpers
+ *****************************************************************************/
+
+/* Ask an HTTP proxy to open a tunnel to the target (needed for https) */
+static error_code
+http_proxy_connect (RIP_MANAGER_INFO* rmi, HSOCKET *sock, 
+		    const URLINFO *target, const URLINFO *proxy, 
+		    const char *useragent)
+{
+    char req[MAX_HEADER_LEN];
+    char resp[MAX_HEADER_LEN];
+    char *p;
+    int code = 0;
+    int ret;
+    int n;
+
+    n = snprintf (req, sizeof(req),
+		  "CONNECT %s:%d HTTP/1.1\r\n"
+		  "Host: %s:%d\r\n"
+		  "User-Agent: %s\r\n",
+		  target->host, target->port, 
+		  target->host, target->port,
+		  (useragent && useragent[0]) ? useragent : "Streamripper/1.x");
+    if (n < 0 || n >= (int) sizeof(req))
+	return SR_ERROR_PROXY_CONNECT_FAILED;
+
+    if (proxy->username[0]) {
+	char *authbuf = make_auth_header ("Proxy-Authorization", 
+					  proxy->username, proxy->password);
+	if (strlen (req) + strlen (authbuf) + 3 >= sizeof(req)) {
+	    free (authbuf);
+	    return SR_ERROR_PROXY_CONNECT_FAILED;
+	}
+	strcat (req, authbuf);
+	free (authbuf);
+    }
+    strcat (req, "\r\n");
+
+    debug_printf ("PROXY CONNECT REQUEST:\n%s", req);
+    ret = socklib_sendall (sock, req, strlen (req));
+    if (ret < 0)
+	return ret;
+
+    ret = socklib_read_header (rmi, sock, resp, sizeof(resp));
+    if (ret != SR_SUCCESS)
+	return ret;
+
+    /* "HTTP/1.x 200 Connection established" */
+    p = strchr (resp, ' ');
+    if (p)
+	code = atoi (p + 1);
+    if (code == 407)
+	return SR_ERROR_HTTP_407_ERROR;
+    if (code < 200 || code > 299) {
+	debug_printf ("Proxy CONNECT failed:\n%s\n", resp);
+	return SR_ERROR_PROXY_CONNECT_FAILED;
+    }
+    return SR_SUCCESS;
+}
+
+/* Turn the value of a Location: header into an absolute URL, 
+   using the URL of the request as base */
+static void
+http_resolve_location (const char *base, const char *loc, 
+		       char *out, size_t outlen)
+{
+    const char *auth;
+    const char *auth_end;
+    const char *scheme = "http";
+    size_t scheme_len;
+
+    if (strstr (loc, "://")) {
+	snprintf (out, outlen, "%s", loc);
+	return;
+    }
+
+    /* scheme and authority of the base URL */
+    auth = strstr (base, "://");
+    if (auth && !memchr (base, '/', auth - base)) {
+	if (!g_ascii_strncasecmp (base, "https://", 8))
+	    scheme = "https";
+	auth += 3;
+    } else {
+	auth = base;
+    }
+    auth_end = strchr (auth, '/');
+    scheme_len = auth_end ? (size_t) (auth_end - auth) : strlen (auth);
+
+    if (loc[0] == '/' && loc[1] == '/') {
+	/* scheme-relative: //host/path */
+	snprintf (out, outlen, "%s:%s", scheme, loc);
+    } else if (loc[0] == '/') {
+	snprintf (out, outlen, "%s://%.*s%s", scheme, (int) scheme_len, 
+		  auth, loc);
+    } else {
+	/* relative to the directory of the base path */
+	const char *last_slash = auth_end ? strrchr (auth_end, '/') : NULL;
+	if (last_slash)
+	    snprintf (out, outlen, "%s://%.*s%.*s%s", scheme, 
+		      (int) scheme_len, auth, 
+		      (int) (last_slash - auth_end + 1), auth_end, loc);
+	else
+	    snprintf (out, outlen, "%s://%.*s/%s", scheme, 
+		      (int) scheme_len, auth, loc);
+    }
+}
