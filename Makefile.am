@@ -27,6 +27,7 @@ man_MANS = \
 TESTS = testing/tls/run-tests.sh
 
 EXTRA_DIST = \
+	README.md \
 	testing/tls/run-tests.sh \
 	testing/tls/server.py \
 	testing/tls/proxy.py \

@@ -1,0 +1,144 @@
+name: CI
+
+on:
+  push:
+    branches: ['**']
+    tags: ['v*']
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  DEBIAN_FRONTEND: noninteractive
+  BUILD_DEPS: >-
+    build-essential autoconf automake pkg-config python3 openssl
+    libglib2.0-dev libogg-dev libvorbis-dev libmad0-dev libssl-dev
+
+jobs:
+  build:
+    name: Build and test (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-24.04, ubuntu-22.04]
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends $BUILD_DEPS
+
+      - name: Generate build system
+        run: ./autogen.sh
+
+      - name: Configure
+        run: ./configure
+
+      - name: Build
+        run: make -j"$(nproc)"
+
+      - name: Test (HTTPS, chunked, IPv6, interface binding)
+        run: make check
+
+      - name: Show test logs
+        if: failure()
+        run: |
+          cat test-suite.log || true
+          find . -name '*.log' -path './testing/*' -exec sh -c 'echo "== $1"; cat "$1"' _ {} \;
+
+      - name: Check the source tarball
+        if: matrix.os == 'ubuntu-24.04'
+        run: make distcheck
+
+  sanitizer:
+    name: Build and test with AddressSanitizer
+    runs-on: ubuntu-24.04
+    env:
+      # LeakSanitizer would make the configure checks fail
+      ASAN_OPTIONS: detect_leaks=0
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends $BUILD_DEPS
+
+      - name: Build
+        run: |
+          ./autogen.sh
+          CFLAGS="-g -O1 -fsanitize=address -fno-omit-frame-pointer" \
+          LDFLAGS="-fsanitize=address" ./configure
+          make -j"$(nproc)"
+
+      - name: Test
+        run: make check
+
+      - name: Show test logs
+        if: failure()
+        run: |
+          cat test-suite.log || true
+          find . -name '*.log' -path './testing/*' -exec sh -c 'echo "== $1"; cat "$1"' _ {} \;
+
+  without-tls:
+    name: Build without TLS
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install dependencies (no OpenSSL)
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            build-essential autoconf automake pkg-config \
+            libglib2.0-dev libogg-dev libvorbis-dev libmad0-dev
+
+      - name: Build
+        run: |
+          ./autogen.sh
+          ./configure --without-ssl
+          make -j"$(nproc)"
+
+      - name: https:// is refused with a clear message
+        run: |
+          out=$(./streamripper https://localhost:1/x -d /tmp/out -l 1 --quiet 2>&1 || true)
+          echo "$out"
+          echo "$out" | grep -q "no TLS support"
+
+  release:
+    name: Publish source tarball
+    if: startsWith(github.ref, 'refs/tags/v')
+    needs: [build, sanitizer, without-tls]
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends $BUILD_DEPS
+
+      - name: Create tarball
+        run: |
+          ./autogen.sh
+          ./configure
+          make dist
+          sha256sum streamripper-*.tar.gz > SHA256SUMS
+          cat SHA256SUMS
+
+      - name: Create GitHub release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          gh release create "$GITHUB_REF_NAME" streamripper-*.tar.gz SHA256SUMS \
+            --title "$GITHUB_REF_NAME" --generate-notes
