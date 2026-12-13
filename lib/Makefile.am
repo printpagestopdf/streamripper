@@ -1,17 +1,6 @@
 ## Process this file with automake to produce Makefile.in
 
 AM_CPPFLAGS = @OGG_CFLAGS@ @VORBIS_CFLAGS@ @GLIB_CFLAGS@
-
-if SUBDIR_LIBMAD
-  AM_CPPFLAGS += -I@abs_top_srcdir@/libmad-0.15.1b
-endif
-
-# if SUBDIR_GLIB
-#   MAYBE_GLIB = glib-2.16.6
-#   AM_CPPFLAGS += -I@abs_top_srcdir@/glib-2.16.6/glib
-#   AM_CPPFLAGS += -I@abs_top_srcdir@/glib-2.16.6
-# endif
-
 AM_CPPFLAGS += -I@abs_top_srcdir@/lib
 
 noinst_LIBRARIES = libstreamripper.a

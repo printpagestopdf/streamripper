@@ -37,8 +37,6 @@ AC_FUNC_ALLOCA
 
 dnl Configure options
 
-AC_ARG_WITH(included-libmad,
- [  --with-included-libmad use the libmad library included with streamripper])
 
 dnl AC_ARG_WITH(included-glib,
 dnl  [  --with-included-glib use the glib library included with streamripper])
@@ -77,29 +75,12 @@ dnl AM_CONDITIONAL(SUBDIR_GLIB, test "x$with_included_glib" = xyes)
 
 AM_PATH_GLIB_2_0(2.16.0,,AC_MSG_ERROR([Glib 2.16 or greater required]))
 
-dnl -------- Tests for using included libmad ------
+dnl -------- Test for libmad ------
 LIBMAD=""
+AC_CHECK_LIB(mad, mad_stream_buffer,
+  [LIBMAD=-lmad],
+  [AC_MSG_ERROR([libmad not found (Debian/Ubuntu: libmad0-dev)])])
 AC_SUBST(LIBMAD)
-use_included_libmad=yes
-if test "x$with_included_libmad" != xyes; then
-  sr_save_CPPFLAGS="$CPPFLAGS"
-  CPPFLAGS="-Ilib -D__UNIX__"
-  AC_SUBST(CPPFLAGS)
-  AC_CHECK_LIB(mad, mad_stream_buffer,
-    use_included_libmad=no,
-    use_included_libmad=yes)
-  CPPFLAGS="$sr_save_CPPFLAGS"
-  AC_SUBST(CPPFLAGS)
-fi
-AM_CONDITIONAL(SUBDIR_LIBMAD, test "$use_included_libmad" = yes)
-if test "$use_included_libmad" = yes; then
-  LIBMAD="libmad-0.15.1b/.libs/libmad.a"
-  AC_SUBST(LIBMAD)
-  AC_CONFIG_SUBDIRS(libmad-0.15.1b)
-else
-  LIBMAD=-lmad
-  AC_SUBST(LIBMAD)
-fi
 
 dnl -------- Tests for threading library ----------
 THREADLIBS=no
@@ -410,7 +391,6 @@ AC_OUTPUT(lib/Makefile Makefile)
 
 cat <<EOF
 * Streamripper configuration
-    Using included MAD library?      $use_included_libmad
 dnl    Using included CDK library?      $use_included_cdk
 dnl    Using included GLIB library?     $use_included_glib
     Ogg/vorbis support?              $sr_have_ogg
