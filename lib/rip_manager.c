@@ -157,9 +157,11 @@ rip_manager_stop (RIP_MANAGER_INFO *rmi)
     threadlib_waitfor_sem(&rmi->started_sem);
     rmi->started = 0;
 
-    // Causes the code running in the thread to bail
-    debug_printf ("Closing stream_sock...\n");
-    socklib_close(&rmi->stream_sock);
+    // Causes the code running in the thread to bail. The socket must not 
+    // be closed/freed here: the ripping thread may be inside a (TLS) read 
+    // on it. It is closed below, after the thread has finished.
+    debug_printf ("Aborting stream_sock...\n");
+    socklib_abort(&rmi->stream_sock);
 
     // Kill external process
     if (rmi->ep) {
@@ -170,6 +172,8 @@ rip_manager_stop (RIP_MANAGER_INFO *rmi)
     // blocks until everything is ok and closed
     debug_printf ("Waiting for hthread_ripper to close...\n");
     threadlib_waitforclose(&rmi->hthread_ripper);
+    debug_printf ("Closing stream_sock...\n");
+    socklib_close(&rmi->stream_sock);
     debug_printf ("Destroying subsystems...\n");
     destroy_subsystems (rmi);
     debug_printf ("Destroying m_started_sem\n");

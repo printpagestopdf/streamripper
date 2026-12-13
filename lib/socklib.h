@@ -11,6 +11,10 @@
 error_code socklib_init ();
 error_code socklib_open (HSOCKET *socket_handle, char *host, int port, char *if_name, int timeout);
 void socklib_close (HSOCKET *socket_handle);
+/* Make a blocked read/write in ANOTHER thread return, without freeing
+   anything. The thread that uses the socket (or whoever joined it) must
+   still call socklib_close(). */
+void socklib_abort (HSOCKET *socket_handle);
 /* Upgrade an open TCP connection to TLS (client side). 'host' is used for
    SNI and certificate checking. timeout is in seconds. */
 error_code socklib_start_tls (HSOCKET *socket_handle, const char *host,

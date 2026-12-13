@@ -343,6 +343,18 @@ socklib_start_tls (HSOCKET *socket_handle, const char *host,
 }
 
 void
+socklib_abort (HSOCKET *sh)
+{
+    if (sh->closed)
+	return;
+#if WIN32
+    shutdown (sh->s, SD_BOTH);
+#else
+    shutdown (sh->s, SHUT_RDWR);
+#endif
+}
+
+void
 socklib_close(HSOCKET *socket_handle)
 {
     /* Closing twice would close an unrelated descriptor that reused 
