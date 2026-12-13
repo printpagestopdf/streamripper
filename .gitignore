@@ -372,3 +372,7 @@ lib/stamp-h1
 *.a
 .deps/
 /streamripper
+*.tar.gz
+*.log
+*.trs
+/test-suite.log

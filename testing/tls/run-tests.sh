@@ -3,6 +3,9 @@
 # CONNECT proxy on 127.0.0.1, then runs streamripper against them.
 # Needs: python3, openssl.  Usage: testing/tls/run-tests.sh [path/to/streamripper]
 SR=${1:-./streamripper}
+for tool in python3 openssl; do
+    command -v "$tool" >/dev/null 2>&1 || { echo "SKIP: $tool not found"; exit 77; }
+done
 DIR=$(cd "$(dirname "$0")" && pwd)
 SR=$(cd "$(dirname "$SR")" && pwd)/$(basename "$SR")
 WORK=$(mktemp -d)
@@ -60,6 +63,9 @@ ok  "https through CONNECT proxy"       https://localhost:8443/stream -p http://
 ok  "chunked encoding over http"        http://localhost:8080/chunked
 ok  "chunked encoding over https"       https://localhost:8443/chunked
 ok  "chunked https through proxy"       https://localhost:8443/chunked -p http://127.0.0.1:8888
+ok  "playlist (.pls) pointing to https"  http://localhost:8080/list.pls
+ok  "playlist (.m3u) pointing to https"  http://localhost:8080/list.m3u
+ok  "chunked playlist over http"         http://localhost:8080/chunked.pls
 ok  "bind to interface lo (-I)"        http://localhost:8080/stream -I lo
 ok  "bind to interface lo, https"       https://localhost:8443/stream -I lo
 if [ $HAVE_IPV6 -eq 1 ]; then

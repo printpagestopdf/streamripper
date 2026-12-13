@@ -64,6 +64,22 @@ def handle(conn, tls):
             stream(conn)
         elif path == "/chunked":
             stream(conn, chunked=True)
+        elif path in ("/list.pls", "/list.m3u", "/chunked.pls"):
+            target = "https://localhost:8443/stream"
+            if path.endswith(".pls"):
+                body = ("[playlist]\nNumberOfEntries=1\nFile1=%s\nTitle1=Test\nVersion=2\n" % target).encode()
+                ctype = "audio/x-scpls"
+            else:
+                body = (target + "\n").encode()
+                ctype = "audio/x-mpegurl"
+            if path == "/chunked.pls":
+                conn.sendall(("HTTP/1.1 200 OK\r\nContent-Type: %s\r\nTransfer-Encoding: chunked\r\n\r\n" % ctype).encode())
+                half = len(body) // 2
+                for part in (body[:half], body[half:]):
+                    conn.sendall(("%x\r\n" % len(part)).encode() + part + b"\r\n")
+                conn.sendall(b"0\r\n\r\n")
+            else:
+                conn.sendall(("HTTP/1.0 200 OK\r\nContent-Type: %s\r\nContent-Length: %d\r\n\r\n" % (ctype, len(body))).encode() + body)
         elif path == "/redir":
             conn.sendall(b"HTTP/1.1 302 Found\r\nLocation: https://localhost:8443/stream\r\nContent-Length: 0\r\n\r\n")
         elif path == "/redir_rel":

@@ -231,6 +231,12 @@ Save debugging log
 .RE
 This creates a file called "gcs\&.txt" that contains all sorts of debugging information\&.
 .PP
+\-\-tls\-insecure
+.RS 4
+Don\'t verify TLS certificates
+.RE
+For https:// streams, the server certificate and its host name are normally checked against the system\'s trusted certificate authorities\&. This option skips the check, which also removes the protection against man\-in\-the\-middle attacks\&. Use it only for stations whose certificate is expired or wrong\&.
+.PP
 \-\-quiet
 .RS 4
 Quiet operation

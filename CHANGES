@@ -1,3 +1,23 @@
+Unreleased (Linux/TLS fork)
+------------------------------------
+* HTTPS: https:// stream URLs are supported (TLS 1.2+ via OpenSSL, with
+  SNI and certificate/hostname verification). New option --tls-insecure
+  skips the verification. Playlists and redirects may point to https://
+  as well, https through an HTTP proxy uses a CONNECT tunnel.
+* Decode "Transfer-Encoding: chunked" responses. Before, the chunk headers
+  ended up in the ripped audio.
+* IPv6: connections use getaddrinfo(), all addresses of a host name are
+  tried, IPv6 literals ([::1]:8000) work in URLs, -I picks a local address
+  of the right family. Connecting now times out after the -m value.
+  An unknown interface name for -I is now an error.
+* Follow HTTP redirects with relative Location headers, at most 10.
+* Fix use-after-free when stopping a TLS connection.
+* Build: Linux only. The bundled Windows/third-party sources (glib, libmad,
+  tre, cdk, iconv-win32, win32, winamp plugin, BeOS) and the curses
+  front end are removed; libmad is taken from the system. Run ./autogen.sh
+  to create the build system, "make check" runs an HTTPS test suite.
+  OpenSSL (libssl-dev) is required, or configure with --without-ssl.
+
 New for 1.64.6.2
 ------------------------------------
 * Fix error -9 [SR_ERROR_PARSE_FAILURE] for URLs containing colons

@@ -88,6 +88,10 @@ http_sc_connect (RIP_MANAGER_INFO* rmi,
 	if ((ret = http_parse_url (cur_url, &target_info)) != SR_SUCCESS) {
 	    return ret;
 	}
+#if !HAVE_OPENSSL
+	if (target_info.use_tls)
+	    return SR_ERROR_TLS_NOT_SUPPORTED;
+#endif
 	tunnel = (proxyurl && target_info.use_tls);
 	if (proxyurl) {
 	    debug_printf ("***** PROXY = %s *****\n", proxyurl);

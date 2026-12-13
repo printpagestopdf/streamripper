@@ -24,7 +24,13 @@ endif
 man_MANS = \
 	streamripper.1
 
+TESTS = testing/tls/run-tests.sh
+
 EXTRA_DIST = \
+	testing/tls/run-tests.sh \
+	testing/tls/server.py \
+	testing/tls/proxy.py \
+	testing/tls/check_audio.py \
 	config.rpath \
 	CHANGES \
 	parse_rules.txt \
