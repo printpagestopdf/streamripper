@@ -131,6 +131,7 @@ socklib_open (HSOCKET *socket_handle, char *host, int port,
 	return SR_ERROR_INVALID_PARAM;
 
     socket_handle->ssl = NULL;
+    socklib_set_chunked (socket_handle, 0);
 
     /* On error:
        Unix returns -1 and sets errno.
@@ -343,18 +344,6 @@ socklib_start_tls (HSOCKET *socket_handle, const char *host,
 }
 
 void
-socklib_abort (HSOCKET *sh)
-{
-    if (sh->closed)
-	return;
-#if WIN32
-    shutdown (sh->s, SD_BOTH);
-#else
-    shutdown (sh->s, SHUT_RDWR);
-#endif
-}
-
-void
 socklib_close(HSOCKET *socket_handle)
 {
     /* Closing twice would close an unrelated descriptor that reused 
@@ -372,10 +361,31 @@ socklib_close(HSOCKET *socket_handle)
     socket_handle->closed = TRUE;
 }
 
+void
+socklib_abort (HSOCKET *sh)
+{
+    if (sh->closed)
+	return;
+#if WIN32
+    shutdown (sh->s, SD_BOTH);
+#else
+    shutdown (sh->s, SHUT_RDWR);
+#endif
+}
+
+void
+socklib_set_chunked (HSOCKET *sh, int chunked)
+{
+    sh->chunked = chunked;
+    sh->chunk_left = 0;
+    sh->chunk_need_crlf = 0;
+    sh->chunk_eof = 0;
+}
+
 /* recv()/send() wrappers that go through TLS when it is active.
-   sock_recv: bytes read, 0 on end of stream, -1 on error. */
+   sock_recv_raw: bytes read, 0 on end of stream, -1 on error. */
 static int
-sock_recv (HSOCKET *sh, char *buf, int size)
+sock_recv_raw (HSOCKET *sh, char *buf, int size)
 {
 #if HAVE_OPENSSL
     if (sh->ssl) {
@@ -397,6 +407,84 @@ sock_recv (HSOCKET *sh, char *buf, int size)
     }
 #endif
     return recv (sh->s, buf, size, 0);
+}
+
+/* Read one line (without the line end) one byte at a time, so that no
+   data is read ahead of what the chunk decoder needs. Returns 1 on 
+   success, 0 on end of stream, -1 on error or overlong line. */
+static int
+chunk_read_line (HSOCKET *sh, char *line, int maxlen)
+{
+    int n = 0;
+    while (1) {
+	char c;
+	int r = sock_recv_raw (sh, &c, 1);
+	if (r <= 0)
+	    return r;
+	if (c == '\n')
+	    break;
+	if (c != '\r') {
+	    if (n >= maxlen - 1)
+		return -1;
+	    line[n++] = c;
+	}
+    }
+    line[n] = '\0';
+    return 1;
+}
+
+/* Like sock_recv_raw, but removes HTTP chunked framing when enabled.
+   Only exactly the bytes needed are consumed from the connection, so
+   select() on the socket stays meaningful. */
+static int
+sock_recv (HSOCKET *sh, char *buf, int size)
+{
+    int n, want;
+
+    if (!sh->chunked)
+	return sock_recv_raw (sh, buf, size);
+    if (sh->chunk_eof)
+	return 0;
+
+    while (sh->chunk_left == 0) {
+	char line[80];
+	char *end;
+	unsigned long sz;
+	int r;
+
+	if (sh->chunk_need_crlf) {
+	    /* line end that terminates the previous chunk's data */
+	    r = chunk_read_line (sh, line, sizeof(line));
+	    if (r <= 0)
+		return r;
+	    sh->chunk_need_crlf = 0;
+	}
+	r = chunk_read_line (sh, line, sizeof(line));
+	if (r <= 0)
+	    return r;
+	/* "<hex size>[;extensions]" */
+	sz = strtoul (line, &end, 16);
+	if (end == line) {
+	    debug_printf ("Bad chunk header: %s\n", line);
+	    return -1;
+	}
+	if (sz == 0) {
+	    /* Last chunk. Trailers (if any) are ignored, the stream ends. */
+	    sh->chunk_eof = 1;
+	    return 0;
+	}
+	sh->chunk_left = sz;
+    }
+
+    want = (sh->chunk_left < (unsigned long) size) 
+	? (int) sh->chunk_left : size;
+    n = sock_recv_raw (sh, buf, want);
+    if (n > 0) {
+	sh->chunk_left -= n;
+	if (sh->chunk_left == 0)
+	    sh->chunk_need_crlf = 1;
+    }
+    return n;
 }
 
 static int

@@ -463,6 +463,15 @@ http_parse_sc_header (const char *url, char *header, SR_HTTP_HEADER *info)
 	sizeof(info->http_location));
     extract_header_value(header, info->server, "Server:", 
 	sizeof(info->server));
+    {
+	char te[MAX_HOST_LEN];
+	te[0] = '\0';
+	if (extract_header_value(header, te, "Transfer-Encoding:", sizeof(te))) {
+	    char *lower = g_ascii_strdown (te, -1);
+	    info->chunked = (strstr (lower, "chunked") != NULL);
+	    g_free (lower);
+	}
+    }
     rc = extract_header_value(header, info->icy_name, "icy-name:", 
 	sizeof(info->icy_name));
     if (rc == 0) {
@@ -882,6 +891,12 @@ http_get_sc_header(RIP_MANAGER_INFO* rmi, const char* url,
     if ((ret = http_parse_sc_header(url, headbuf, info)) != SR_SUCCESS) {
 	debug_printf ("http_parse_sc_header failed\n");
 	return ret;
+    }
+
+    /* The body (stream data or playlist) is chunk-encoded: decode it */
+    if (info->chunked) {
+	debug_printf ("Response uses chunked transfer encoding\n");
+	socklib_set_chunked (sock, 1);
     }
 
     if (info->content_type == CONTENT_TYPE_PLS) {

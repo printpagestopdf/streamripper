@@ -254,6 +254,11 @@ typedef struct HSOCKETst
 	SOCKET	s;
 	BOOL	closed;
 	void	*ssl;	/* SSL* when the connection uses TLS, else NULL */
+	/* HTTP chunked transfer decoding state (see socklib_set_chunked) */
+	int	chunked;
+	unsigned long chunk_left;	/* bytes left in the current chunk */
+	int	chunk_need_crlf;	/* CRLF after the chunk data not yet consumed */
+	int	chunk_eof;		/* last chunk (size 0) seen */
 } HSOCKET;
 
 /* 
@@ -280,6 +285,7 @@ typedef struct SR_HTTP_HEADERst
     char icy_url[MAX_ICY_STRING];
     char http_location[MAX_HOST_LEN];
     char server[MAX_SERVER_LEN];
+    int chunked;		/* Transfer-Encoding: chunked */
 } SR_HTTP_HEADER;
 
 typedef struct URLINFOst

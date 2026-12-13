@@ -26,15 +26,18 @@ PY
 done
 
 FAILED=0
-rip() { # rip <env-assignment-for-SSL_CERT_FILE> <args...>
+rip() { # rip <value-for-SSL_CERT_FILE> <args...>
     cert=$1; shift
     rm -rf "$WORK/out"; mkdir -p "$WORK/out"
     SSL_CERT_FILE=$cert timeout 30 "$SR" "$@" -d "$WORK/out" -A -a s.mp3 -l 3 --quiet 2>&1
+    return $?
 }
-size() { wc -c <"$WORK/out/s.mp3" 2>/dev/null || echo 0; }
-ok()   { name=$1; shift; rip "$WORK/cert.pem" "$@" >/dev/null
-         if [ "$(size)" -gt 20000 ]; then echo "PASS  $name"
-         else echo "FAIL  $name (no data)"; FAILED=1; fi; }
+# ok: the ripped audio must be exactly what the server sent (no leaked
+# chunk headers or ICY metadata) and streamripper must exit cleanly
+ok()   { name=$1; shift; out=$(rip "$WORK/cert.pem" "$@"); rc=$?
+         if res=$(python3 "$DIR/check_audio.py" "$WORK/out/s.mp3" 2>&1) && [ $rc -lt 128 ]; then
+             echo "PASS  $name"
+         else echo "FAIL  $name ($res, exit status $rc)"; echo "$out" | tail -3; FAILED=1; fi; }
 err()  { name=$1; want=$2; shift 2; out=$(rip "$WORK/cert.pem" "$@")
          if echo "$out" | grep -q "$want"; then echo "PASS  $name"
          else echo "FAIL  $name (expected: $want)"; echo "$out" | tail -3; FAILED=1; fi; }
@@ -44,6 +47,9 @@ ok  "plain http (regression)"           http://localhost:8080/stream
 ok  "http -> https redirect"            http://localhost:8080/redir
 ok  "relative redirect over https"      https://localhost:8443/redir_rel
 ok  "https through CONNECT proxy"       https://localhost:8443/stream -p http://127.0.0.1:8888
+ok  "chunked encoding over http"        http://localhost:8080/chunked
+ok  "chunked encoding over https"       https://localhost:8443/chunked
+ok  "chunked https through proxy"       https://localhost:8443/chunked -p http://127.0.0.1:8888
 ok  "untrusted cert with --tls-insecure" https://localhost:8443/stream --tls-insecure
 out=$(rip /dev/null https://localhost:8443/stream)
 echo "$out" | grep -q "certificate verification failed" \

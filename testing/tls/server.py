@@ -6,20 +6,49 @@ CERT, KEY = os.path.join(D, "cert.pem"), os.path.join(D, "key.pem")
 FRAME = b"\xff\xfb\x90\x00" + b"\x00" * 413      # 417-byte silent MPEG1-L3 frame
 METAINT = 8192
 
-def stream(conn, seconds=6):
-    hdr = ("HTTP/1.0 200 OK\r\nContent-Type: audio/mpeg\r\nicy-name: TLS Test\r\n"
-           "icy-metaint: %d\r\nicy-br: 128\r\n\r\n" % METAINT).encode()
+CHUNK_SIZES = [1, 17, 500, 1000, 4096, 333, 8191, 2]   # deliberately misaligned with METAINT
+
+class Chunker:
+    """Wraps a socket and sends everything as HTTP/1.1 chunked encoding."""
+    def __init__(self, conn):
+        self.conn, self.buf, self.i = conn, b"", 0
+    def sendall(self, data):
+        self.buf += data
+        while True:
+            size = CHUNK_SIZES[self.i % len(CHUNK_SIZES)]
+            if len(self.buf) < size:
+                return
+            hexs = ("%x" if self.i % 2 else "%X") % size
+            if self.i % 5 == 0:
+                hexs += ";ext=1"                     # chunk extension
+            self.conn.sendall(hexs.encode() + b"\r\n" + self.buf[:size] + b"\r\n")
+            self.buf = self.buf[size:]; self.i += 1
+    def finish(self):
+        if self.buf:
+            self.conn.sendall(("%x\r\n" % len(self.buf)).encode() + self.buf + b"\r\n")
+        self.conn.sendall(b"0\r\n\r\n")
+
+def stream(conn, seconds=6, chunked=False):
+    if chunked:
+        hdr = ("HTTP/1.1 200 OK\r\nContent-Type: audio/mpeg\r\nicy-name: TLS Test\r\n"
+               "icy-metaint: %d\r\nicy-br: 128\r\nTransfer-Encoding: chunked\r\n\r\n" % METAINT).encode()
+    else:
+        hdr = ("HTTP/1.0 200 OK\r\nContent-Type: audio/mpeg\r\nicy-name: TLS Test\r\n"
+               "icy-metaint: %d\r\nicy-br: 128\r\n\r\n" % METAINT).encode()
     conn.sendall(hdr)
+    out = Chunker(conn) if chunked else conn
     end = time.time() + seconds
     buf = b""; n = 0
     while time.time() < end:
         buf += FRAME
         while len(buf) >= METAINT:
-            conn.sendall(buf[:METAINT]); buf = buf[METAINT:]
+            out.sendall(buf[:METAINT]); buf = buf[METAINT:]
             meta = ("StreamTitle='Artist %d - Title %d';" % (n // 2, n // 2)).encode()
             meta += b"\x00" * (-len(meta) % 16)
-            conn.sendall(bytes([len(meta) // 16]) + meta); n += 1
+            out.sendall(bytes([len(meta) // 16]) + meta); n += 1
         time.sleep(0.02)
+    if chunked:
+        out.finish()
 
 def handle(conn, tls):
     try:
@@ -33,6 +62,8 @@ def handle(conn, tls):
         print("REQ", "tls" if tls else "plain", line, flush=True)
         if path == "/stream":
             stream(conn)
+        elif path == "/chunked":
+            stream(conn, chunked=True)
         elif path == "/redir":
             conn.sendall(b"HTTP/1.1 302 Found\r\nLocation: https://localhost:8443/stream\r\nContent-Length: 0\r\n\r\n")
         elif path == "/redir_rel":
