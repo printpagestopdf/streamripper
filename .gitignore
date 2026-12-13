@@ -351,3 +351,24 @@ MigrationBackup/
 
 # Ionide (cross platform F# VS Code tools) working folder
 .ionide/
+
+# Autotools / Linux build output
+/configure
+/Makefile
+/Makefile.in
+/aclocal.m4
+/autom4te.cache/
+/config.log
+/config.status
+/stamp-h1
+/compile
+lib/Makefile
+lib/Makefile.in
+lib/config.h
+lib/config.h.in
+lib/config.h.in~
+lib/stamp-h1
+*.o
+*.a
+.deps/
+/streamripper
