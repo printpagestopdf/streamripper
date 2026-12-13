@@ -4,6 +4,7 @@ ACLOCAL_AMFLAGS = -I m4
 
 AM_CPPFLAGS = @OGG_CFLAGS@ @VORBIS_CFLAGS@ @GLIB_CFLAGS@ @OPENSSL_CFLAGS@
 AM_CPPFLAGS += -I@abs_top_srcdir@/lib
+AM_CPPFLAGS += -DSRVERSION=\"$(VERSION)\"
 
 SUBDIRS = lib
 
@@ -28,6 +29,7 @@ TESTS = testing/tls/run-tests.sh
 
 EXTRA_DIST = \
 	README.md \
+	scripts/package-binary.sh \
 	testing/tls/run-tests.sh \
 	testing/tls/server.py \
 	testing/tls/proxy.py \

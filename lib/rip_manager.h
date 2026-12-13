@@ -23,7 +23,10 @@
 #include "errors.h"
 #include "compat.h"
 
-#define SRVERSION	"1.64.6.2"
+/* The version comes from AC_INIT in configure.ac (-DSRVERSION in the Makefiles) */
+#ifndef SRVERSION
+#define SRVERSION	"unknown"
+#endif
 
 #if defined (WIN32)
 #define SRPLATFORM      "windows"

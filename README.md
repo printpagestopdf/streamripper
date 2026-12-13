@@ -40,6 +40,19 @@ up to date on current Linux systems.
 
 See [CHANGES](CHANGES) for the full list.
 
+The version number lives in one place, `AC_INIT` in `configure.ac`. It
+sets what `streamripper --version` prints, the User-Agent, the name of the
+source tarball and of the directory inside it.
+
+## Download
+
+Tagged versions are published on the GitHub *Releases* page: the source
+tarball and a Linux binary (`streamripper-<version>-linux-x86_64.tar.gz`,
+dynamically linked, built on Ubuntu 22.04). The binary needs glib, libmad,
+libogg, libvorbis and OpenSSL 3 at run time, `DEPENDENCIES` in the archive
+lists them. Every CI run also uploads a binary package as a build artifact.
+Checksums are in `SHA256SUMS`.
+
 ## Build
 
 Dependencies (Debian/Ubuntu):

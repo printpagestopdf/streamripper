@@ -2,6 +2,7 @@
 
 AM_CPPFLAGS = @OGG_CFLAGS@ @VORBIS_CFLAGS@ @GLIB_CFLAGS@ @OPENSSL_CFLAGS@
 AM_CPPFLAGS += -I@abs_top_srcdir@/lib
+AM_CPPFLAGS += -DSRVERSION=\"$(VERSION)\"
 
 noinst_LIBRARIES = libstreamripper.a
 

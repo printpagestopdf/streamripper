@@ -17,6 +17,7 @@ New for 1.64.6.5 (Linux/TLS fork)
   front end are removed; libmad is taken from the system. Run ./autogen.sh
   to create the build system, "make check" runs an HTTPS test suite.
   OpenSSL (libssl-dev) is required, or configure with --without-ssl.
+  The version is taken from AC_INIT in configure.ac only.
 
 New for 1.64.6.2
 ------------------------------------
