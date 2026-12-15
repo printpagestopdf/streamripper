@@ -376,3 +376,5 @@ lib/stamp-h1
 *.log
 *.trs
 /test-suite.log
+.unotes/unotes_meta.json
+.unotes/templates/title_date.hbs

@@ -12,31 +12,34 @@ original program cannot open `https://` streams, and many stations have
 switched to HTTPS. This fork fixes that and brings the code and build
 up to date on current Linux systems.
 
+This fork, the code changes and the CI changes are done by using 
+an AI system.
+
 ## What is different from the original
 
-- **HTTPS streams.** TLS 1.2+ via OpenSSL, with SNI and verification of the
-  certificate and host name against the system's certificate authorities.
-  `--tls-insecure` skips the verification for stations with broken
-  certificates.
-- **Redirects.** `http://` to `https://` redirects work, relative
-  `Location` headers are understood, and redirect loops stop after 10 hops.
-  Playlists (`.pls`/`.m3u`) may point to `https://` URLs.
-- **HTTPS through an HTTP proxy** (`-p`) uses a `CONNECT` tunnel.
-- **Chunked transfer encoding** is decoded. Streams served by CDNs or
-  reverse proxies often use it, and the original would write the chunk
-  headers into the audio.
-- **IPv6.** Connections go through `getaddrinfo()`: IPv4 and IPv6, every
-  address of a host name is tried in turn, `http://[::1]:8000/` literals
-  work, and connecting times out after the `-m` value (15 s by default).
-  `-I <interface>` picks a local address of the right family.
-- **Build.** Linux only, with a working Autotools setup (`./autogen.sh`).
-  The bundled Windows and third-party sources (glib, libmad, tre, cdk,
-  iconv-win32, Winamp plugin, BeOS, ...) and the curses front end are
-  gone. The system libraries are used.
-- **Fix:** a use-after-free when stopping a TLS connection.
-- **Tests and CI.** `make check` runs an end-to-end test suite against local
-  test servers. GitHub Actions builds on two Ubuntu releases, runs the tests
-  with AddressSanitizer, and checks the build without TLS.
+* **HTTPS streams.** TLS 1.2+ via OpenSSL, with SNI and verification of the
+    certificate and host name against the system's certificate authorities.
+    `--tls-insecure` skips the verification for stations with broken
+    certificates.
+* **Redirects.** `http://` to `https://` redirects work, relative
+    `Location` headers are understood, and redirect loops stop after 10 hops.
+    Playlists (`.pls`/`.m3u`) may point to `https://` URLs.
+* **HTTPS through an HTTP proxy** (`-p`) uses a `CONNECT` tunnel.
+* **Chunked transfer encoding** is decoded. Streams served by CDNs or
+    reverse proxies often use it, and the original would write the chunk
+    headers into the audio.
+* **IPv6.** Connections go through `getaddrinfo()`: IPv4 and IPv6, every
+    address of a host name is tried in turn, `http://[::1]:8000/` literals
+    work, and connecting times out after the `-m` value (15 s by default).
+    `-I <interface>` picks a local address of the right family.
+* **Build.** Linux only, with a working Autotools setup (`./autogen.sh`).
+    The bundled Windows and third-party sources (glib, libmad, tre, cdk,
+    iconv-win32, Winamp plugin, BeOS, ...) and the curses front end are
+    gone. The system libraries are used.
+* **Fix:** a use-after-free when stopping a TLS connection.
+* **Tests and CI.** `make check` runs an end-to-end test suite against local
+    test servers. GitHub Actions builds on two Ubuntu releases, runs the tests
+    with AddressSanitizer, and checks the build without TLS.
 
 See [CHANGES](CHANGES) for the full list.
 
@@ -89,9 +92,9 @@ streamripper https://example.org/stream -I eth0        # bind to an interface
 `streamripper -h` lists all options, `man ./streamripper.1` has the full
 description. The new option:
 
-| Option           | Meaning                                                    |
-|------------------|------------------------------------------------------------|
-| `--tls-insecure` | Don't verify TLS certificates of `https://` streams        |
+| Option | Meaning |
+| ------ | ------- |
+| `--tls-insecure` | Don't verify TLS certificates of `https://` streams |
 
 Certificates are checked against the system's certificate store. To trust
 an additional CA for a single run, point OpenSSL at it, for example
@@ -115,24 +118,24 @@ cases are skipped on machines without an IPv6 loopback address.
 
 ## Status and known limitations
 
-- The tests use synthetic local servers. The HTTPS support has not been
-  tried against a wide range of real stations yet. Reports of stations
-  that don't work are welcome, please include the output of `--debug`
-  (`gcs.txt`, remove anything private first).
-- The relay server (`-r`) still listens on IPv4 only.
-- Connections are tried one after another in the order the resolver
-  returns them (no parallel "happy eyeballs"). If a host's IPv6 route
-  silently drops packets, the connect attempt waits up to the `-m` timeout
-  before IPv4 is tried.
-- Not changed from the original: the track splitting heuristics, the
-  metadata parse rules, and the ID3 handling.
+* The tests use synthetic local servers. The HTTPS support has not been
+    tried against a wide range of real stations yet. Reports of stations
+    that don't work are welcome, please include the output of `--debug`
+    (`gcs.txt`, remove anything private first).
+* The relay server (`-r`) still listens on IPv4 only.
+* Connections are tried one after another in the order the resolver
+    returns them (no parallel "happy eyeballs"). If a host's IPv6 route
+    silently drops packets, the connect attempt waits up to the `-m` timeout
+    before IPv4 is tried.
+* Not changed from the original: the track splitting heuristics, the
+    metadata parse rules, and the ID3 handling.
 
 ## Origin and license
 
 Streamripper was written by Jon Clegg (2000-2002) and Gregory C. Sharp
-(2004-2009). The project site is <https://streamripper.sourceforge.net/>.
+(2004-2009). The project site is [https://streamripper.sourceforge.net/](https://streamripper.sourceforge.net/).
 This fork builds on the repository by Tim De Baets
-(<https://github.com/tdebaets/streamripper>), branch `sripper-1_64_6`,
+([https://github.com/tdebaets/streamripper](https://github.com/tdebaets/streamripper)), branch `sripper-1_64_6`,
 which in turn contains the history of the official source.
 
 Streamripper is free software under the GNU General Public License,
